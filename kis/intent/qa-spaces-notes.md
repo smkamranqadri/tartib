@@ -100,6 +100,7 @@ New work is limited to uncovered observable behavior. No scenario is duplicated 
 - **Offline proof 2026-12-01:** full runner using `context.setOffline(true)`, active service worker, CacheStorage/IndexedDB inspection, scratch server/DB, and a second authenticated browser context; **38/38 passed**, exit `0`. `NO-09` merged two text edits and replayed text then one thought once; `NO-10` retained second-device conflicts and exercised Reload theirs/Keep mine; `NO-11` showed cached note and offline state with editor chunk unavailable; `SP-08` showed policy failure and made no write.
 - **Final regression 2026-12-02:** `uv run pytest -q`: **442 passed, 10 deselected, 1 warning**, exit `0`; `uv run ruff check .`: passed; `npm run typecheck`: passed; `npm run build`: passed with existing large-chunk warning; full UI runner **38/38 passed**, exit `0`.
 - **Review-fix regression 2026-12-02:** `uv run pytest -q`: **444 passed, 10 deselected, 1 warning**, exit `0`; `uv run ruff check .`, `npm run typecheck`, and `npm run build` passed; full UI runner **38/38 passed**. Migration `0026` preserved existing capture fields and item references while permitting `source='mcp'`; focused migration/space/classifier/MCP tests passed **154/154**.
+- **Second review follow-up 2026-12-02:** reserved-name normalization now calls the shared validator; UI cleanup tracks only spaces confirmed created by this run. Focused backend tests **117 passed**, Ruff, typecheck, build, full UI **38/38**, and `docker compose build` passed. The scratch server was stopped; no containers are running.
 - **Mutation proof 2026-12-01:** in an isolated scratch copy, inbox mutant made both REST/MCP reserved-name tests fail; CAS mutant made stale-token and concurrent-writer tests fail; dropping offline conflict marking made `NO-10` fail; allowing unsafe URL schemes made `NO-04` fail. Mutated sources were restored byte-identically; baseline frontend rebuilt.
 - **Manual acceptance:** owner passed desktop and 390px review on the localhost scratch target with AI disabled. Scratch credentials are not recorded in this committed plan; no production target was used.
 - [done] Readiness and isolation: proof above.
@@ -215,8 +216,8 @@ TARTIB_PASSWORD='<scratch-password>' npm run ui
 - Verify product changed files and no `kis/` writes by specialists.
 - Synchronize Knowledge only for durable facts; keep approval and execution status in State; update this plan only with outcomes.
 - [done] Coverage: all approved Spaces (`SP-01`–`SP-08`) and Notes (`NO-01`–`NO-12`) have execution evidence from focused/full backend tests, MCP tests, UI checks, offline acceptance, or owner manual acceptance. Out of scope remains Tasks, AI quality, production checks, and full space-page search.
-- [done] Defect disposition: reserved `inbox` is rejected by user creation, initial seeding, and classifier proposals; MCP captures record `source='mcp'`. The UI regression check now verifies filters, waits for checklist saves, restores descriptions, and cleans temporary data on failure.
-- [done] No Knowledge change. State and Intent synchronized; implementation and review fixes are on `qa/spaces-notes-r1`, PR #1.
+- [done] Defect disposition: reserved `inbox` is rejected by user creation, initial seeding, and classifier proposals; MCP captures record `source='mcp'`. The UI regression check now verifies filters, waits for checklist saves, restores descriptions, and cleans only spaces confirmed created by this run.
+- Knowledge records the MCP source contract and migration 0026; State and Intent are synchronized. Implementation and review fixes are on `qa/spaces-notes-r1`, PR #1.
 
 ## Entry and exit criteria
 

@@ -61,6 +61,13 @@ const api = (page, method, path, body) =>
     [method, path, body ?? null],
   );
 
+async function createSpace(page, name, madeSpaces) {
+  const result = await api(page, "POST", "/api/spaces", { name });
+  if (result?.name !== name) throw new Error(`space creation failed: ${result?.detail ?? "unexpected response"}`);
+  madeSpaces.push(name);
+  return result;
+}
+
 async function main() {
   if (!PASSWORD) throw new Error("TARTIB_PASSWORD is not set");
   const browser = await chromium.launch({ channel: "chrome", headless: !HEADED });
@@ -365,8 +372,7 @@ async function main() {
 
     await check("QA-SN-R1 SP-08 offline space policy is explicit and does not write", async () => {
       const name = `qa-offline-${String(Date.now()).slice(-6)}`;
-      madeSpaces.push(name);
-      await api(page, "POST", "/api/spaces", { name });
+      await createSpace(page, name, madeSpaces);
       const secondary = await browser.newContext();
       const other = await secondary.newPage();
       try {
@@ -384,7 +390,6 @@ async function main() {
         return "policy failure was shown; server kept AUTO and no offline mutation was replayed";
       } finally {
         await context.setOffline(false);
-        await api(other, "DELETE", `/api/spaces/${name}`).catch(() => {});
         await secondary.close();
       }
     });
@@ -632,7 +637,6 @@ async function main() {
       await page.goto(`${URL}/spaces`);
       const stamp = Date.now();
       const name = `qa-sp-${String(stamp).slice(-6)}`;
-      madeSpaces.push(name);
       await page.getByRole("button", { name: "+ New space" }).tap();
       const form = page.locator(".name-form");
       await form.waitFor({ timeout: 8000 });
@@ -643,7 +647,15 @@ async function main() {
         if (await page.url().includes("/spaces/")) throw new Error(`created ${bad}`);
       }
       await page.getByLabel("New space name").fill(name);
+      const createResponse = page.waitForResponse((response) =>
+        response.url().endsWith("/api/spaces") && response.request().method() === "POST");
       await page.getByRole("button", { name: "Create" }).tap();
+      const created = await createResponse;
+      const createdBody = await created.json();
+      if (created.status() !== 201 || createdBody.name !== name) {
+        throw new Error(`space creation failed: ${createdBody.detail ?? created.status()}`);
+      }
+      madeSpaces.push(name);
       await page.waitForURL(`**/spaces/${name}`, { timeout: 8000 });
       const apiSpace = (await api(page, "GET", "/api/spaces")).spaces;
       if (!apiSpace.includes(name)) throw new Error("created space missing from API");
@@ -655,15 +667,18 @@ async function main() {
       const stamp = Date.now();
       const name = `qa-sp-${String(stamp).slice(-6)}`;
       const renamed = `${name}-renamed`;
-      madeSpaces.push(name, renamed);
-      await api(page, "POST", "/api/spaces", { name });
+      await createSpace(page, name, madeSpaces);
       const note = await api(page, "POST", "/api/items", {
         shape: "note",
         space: name,
         text: `QA rename note ${stamp}\n\nlinks to [[space:${name}]]`,
       });
       made.push(note.id);
-      await api(page, "PATCH", `/api/spaces/${name}`, { name: renamed });
+      const renamedResult = await api(page, "PATCH", `/api/spaces/${name}`, { name: renamed });
+      if (renamedResult?.name !== renamed) {
+        throw new Error(`space rename failed: ${renamedResult?.detail ?? "unexpected response"}`);
+      }
+      madeSpaces.push(renamed);
       await page.goto(`${URL}/spaces/${renamed}`);
       const got = await api(page, "GET", `/api/items/${note.id}`);
       if (got.space !== renamed) throw new Error(`item space ${got.space}`);
@@ -672,7 +687,7 @@ async function main() {
       await api(page, "DELETE", `/api/items/${note.id}`);
       await api(page, "DELETE", `/api/spaces/${renamed}`);
       // Non-empty deletion is blocked before approval.
-      await api(page, "POST", "/api/spaces", { name });
+      await createSpace(page, name, madeSpaces);
       const note2 = await api(page, "POST", "/api/items", { shape: "note", space: name, text: "QA delete space note" });
       made.push(note2.id);
       try {
@@ -696,8 +711,7 @@ async function main() {
 
     await check("QA-SN-R1 SP-04 filing policy", async () => {
       const name = `qa-sp-${String(Date.now()).slice(-6)}`;
-      madeSpaces.push(name);
-      await api(page, "POST", "/api/spaces", { name });
+      await createSpace(page, name, madeSpaces);
       try {
         await page.goto(`${URL}/spaces/${name}`);
         for (const policy of ["Ask", "File", "Auto"]) {
@@ -715,8 +729,7 @@ async function main() {
 
     await check("QA-SN-R1 SP-07 note filter and navigation", async () => {
       const name = `qa-sp-${String(Date.now()).slice(-6)}`;
-      madeSpaces.push(name);
-      await api(page, "POST", "/api/spaces", { name });
+      await createSpace(page, name, madeSpaces);
       const note = await api(page, "POST", "/api/items", { shape: "note", space: name, text: "QA filter note" });
       made.push(note.id);
       const task = await api(page, "POST", "/api/items", { shape: "task", space: name, text: "QA filter task" });

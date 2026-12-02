@@ -5,7 +5,7 @@
   This file points there. It is per machine: the Linux workstation's copy was rewritten
   2026-11-09.
 - Branch: `qa/spaces-notes-r1`, based on `main` at `ba9e68656371f09bcadc8c9ff7d7bf7304f53e7b`;
-  QA commit `6da5075` pushed; PR #1 is open.
+  sanitized PR head `5ac8996` pushed; PR #1 is open.
 - **Live: `v2.10`**, deployed by the owner in CapRover on 2026-11-09, `main` and the `v2.10` tag
   pushed at `d4214a8`, GitHub release created. Checked from outside at 2026-11-09T12:55Z against the
   public domain (`private.md`): health `{"ok":true,"ai":true}`; `http://` 302 to `https://`;
@@ -27,8 +27,9 @@
   coverage, manual pass, and proof: `../intent/qa-spaces-notes.md`. Review-fix regression: **444 passed,
   10 deselected**, Ruff/typecheck/build passed, UI **38/38**. Product fix: reject reserved `inbox`.
   QA PR: `https://github.com/smkamranqadri/tartib/pull/1`; unrelated local changes remain untouched.
-- **Mode/blocker/next:** Phase; no blocker; PR #1 review fixes pushed, awaiting CI/re-review; then
-  Slice 40 routines, `../intent/slice-40-routines.md`.
+- **Mode/blocker/next:** Phase; two fresh AI review findings are being fixed locally; focused backend
+  and full UI checks pass, Docker image builds. Next: commit/push fixes, update new threads, then
+  follow the owner's direction on closing PR #1 and cleanup.
 
 ## Open
 

@@ -6,7 +6,7 @@ Status: v1.0, released and deployed 2026-09-18. Every section below is implement
 
 ## Capture and Item
 
-A capture is what the user typed, stored once: `id`, `raw_text` (immutable), `source` (web | api | migrated), `created_at`, `status` (pending | done | error), `error`, `answer`.
+A capture is what the user typed, stored once: `id`, `raw_text` (immutable), `source` (web | api | migrated | mcp), `created_at`, `status` (pending | done | error), `error`, `answer`.
 
 An item is classifier output. One capture produces zero or more items.
 

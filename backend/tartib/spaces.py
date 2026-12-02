@@ -18,20 +18,20 @@ from tartib.space_descriptions import (
     set_space_description,
     space_description,
 )
-from tartib.space_names import NAME_RE, RESERVED_NAMES, valid_space_name
+from tartib.space_names import RESERVED_NAMES, valid_space_name
 from tartib.store import list_spaces, rewrite_space_links, space_policies
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_auth)])
 
 def clean_name(raw: str) -> str:
     name = raw.strip().lower()
-    if not NAME_RE.match(name):
-        raise HTTPException(
-            status_code=422,
-            detail="space names are 1 to 24 characters: lowercase letters, digits, dashes",
+    if not valid_space_name(name):
+        detail = (
+            "inbox is reserved"
+            if name in RESERVED_NAMES
+            else "space names are 1 to 24 characters: lowercase letters, digits, dashes"
         )
-    if name in RESERVED_NAMES:
-        raise HTTPException(status_code=422, detail="inbox is reserved")
+        raise HTTPException(status_code=422, detail=detail)
     return name
 
 
