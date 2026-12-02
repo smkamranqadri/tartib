@@ -1,33 +1,23 @@
 # Current
 
-- Local detail (the server, SSH, the domain, where secrets live, the Codex login runbook, how
-  this machine reaches `/mcp`) lives in `kis/state/private.md`, gitignored and never published.
-  This file points there. It is per machine: the Linux workstation's copy was rewritten
-  2026-11-09.
-- Branch: `main`, tracking `origin/main` at `https://github.com/smkamranqadri/tartib`, in step with
-  it at `d4214a8` when this was written (the `v2.10` tag and GitHub release are on that commit);
-  `git log` has the truth.
-- **Live: `v2.10`**, deployed by the owner in CapRover on 2026-11-09, `main` and the `v2.10` tag
-  pushed at `d4214a8`, GitHub release created. Checked from outside at 2026-11-09T12:55Z against the
-  public domain (`private.md`): health `{"ok":true,"ai":true}`; `http://` 302 to `https://`;
-  `/mcp` (GET and POST) and `/api/today` 401 without credentials; `sw.js` `SW_VERSION =
-  "2026-10-15.1"`; bundle `assets/index-D5v0LKfV.js` (both unchanged, no frontend change). On the
-  server the running container's image is `smkamranqadri/tartib:v2.10`, digest
-  `sha256:dda390bdd5e80937744ab14739009d2ec9c624238f55f3d1e9f5b20381c91f03`. **MCP checked on
-  live at 2026-11-09T13:13Z** with the token: `initialize` 200, `tools/list` = **24 tools**
-  (`today` and `pick` among them), one `today` call 200, not an error, 7 items,
-  `truncated=false`, item keys `due, first_line, id, remind_at, space, starred`; no token = 401.
-  **`pick` called on live once, at the owner's request, 2026-11-09T13:24Z:** `isError` false, **6.2 s**,
-  `items` held one task (523, starred), and its `Picked for today:` thought was written (read back
-  with `get_item`). The task already had an earlier pick thought from 13:21Z, not from this check,
-  so reasons accumulate on a re-picked task. Not checked: a pick that returns three tasks, and the
-  failure path on live. Rollback to `v2.9` is clean (no migration). Release
-  records, `v2.9` included, in `../intent/history.md`.
-- **Codex login redone on the server, 2026-11-09:** the container had restarted with "Not
-  logged in". `codex login --device-auth` ran inside it; `codex login status` then said "Logged in
-  using ChatGPT", and one `codex exec` with the app's model and flags answered. Not checked: a
-  classify through the app's own API (needs the password).
-- **Last task: slice 41, `today` and `pick` over MCP**, released in `v2.10`; plan and proof
+- Local server, SSH, domain, secrets, and Codex-runbook details are in gitignored
+  `kis/state/private.md`; never publish them.
+- Branch: `main`, one local KIS-only commit ahead of `origin/main`. The sole primary worktree
+  remains; unrelated local `.gitignore`, `.agents/skills/`, and `.opencode/` changes are preserved.
+- **Live: `v2.10`**, deployed by the owner on 2026-11-09; release records: `../intent/history.md`.
+  Public check: health `{"ok":true,"ai":true}`, HTTP redirects to HTTPS, `/mcp` and `/api/today`
+  require auth. Image digest: `sha256:dda390bdd5e80937744ab14739009d2ec9c624238f55f3d1e9f5b20381c91f03`.
+  Live MCP check at 13:13Z: initialize/tools/list and today passed, 24 tools, 7 items,
+  `truncated=false`; unauthenticated request returned 401.
+  **Pick called once at 13:24Z:** one task, 6.2s, thought written; it already had an earlier pick
+  thought. Not checked live: three-task and failure paths. Rollback to `v2.9` is clean.
+- **Codex login redone on the server, 2026-11-09:** device auth succeeded and `codex exec` answered.
+  Not checked: classify through the app's API.
+- **Last task: QA PR #1 closed unmerged, 2026-12-02.** Feature branch deleted; code is not on `main`,
+  nothing deployed. Record: `https://github.com/smkamranqadri/tartib/pull/1`. Verification on branch:
+  backend **444 passed, 10 deselected**, review follow-up **117 passed**, Ruff/typecheck/build,
+  UI **38/38**, Docker build. Scratch server/image removed; primary worktree retained local changes.
+- **Previous feature: slice 41, `today` and `pick` over MCP**, released in `v2.10`; plan and proof
   `../intent/slice-41-desk-tools.md`.
 - **Slice 41 proof, as built:** backend **439 passed, 10 deselected** and `ruff check .` clean (re-run
   by me); a Codex-on-Sol code review found two defects, both fixed and mutation-checked; a real MCP
