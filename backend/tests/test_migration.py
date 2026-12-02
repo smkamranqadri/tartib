@@ -51,8 +51,8 @@ def test_v1_to_v2(tmp_path):
     path = str(tmp_path / "v1.db")
     build_v1(path)
     conn = db.connect(path)
-    assert db.migrate(conn) == 25
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 25
+    assert db.migrate(conn) == 26
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 26
 
     caps = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM captures ORDER BY id")}
     assert len(caps) == 5
@@ -105,6 +105,51 @@ def test_v1_to_v2(tmp_path):
         assert new["id"] == 6
 
 
+def test_v25_to_v26_widens_capture_source_without_losing_data(tmp_path):
+    path = str(tmp_path / "v25.db")
+    conn = db.connect(path)
+    assert db.migrate(conn, up_to=25) == 25
+    conn.execute(
+        "INSERT INTO captures (id, raw_text, source, created_at, status, classified_at,"
+        " client_id, attempts, direct, client) VALUES"
+        " (1, 'original', 'api', '2026-12-01T00:00:00Z', 'done',"
+        " '2026-12-01T00:00:01Z', 'client-0001', 2, 1, 'browser')"
+    )
+    conn.execute(
+        "INSERT INTO items (id, capture_id, raw_text, created_at) "
+        "VALUES (1, 1, 'original', '2026-12-01T00:00:00Z')"
+    )
+    conn.commit()
+
+    assert db.migrate(conn) == 26
+    cap = dict(conn.execute("SELECT * FROM captures WHERE id = 1").fetchone())
+    assert cap == {
+        "id": 1,
+        "raw_text": "original",
+        "source": "api",
+        "created_at": "2026-12-01T00:00:00Z",
+        "status": "done",
+        "error": None,
+        "answer_json": None,
+        "classified_at": "2026-12-01T00:00:01Z",
+        "client_id": "client-0001",
+        "attempts": 2,
+        "direct": 1,
+        "client": "browser",
+    }
+    conn.execute(
+        "INSERT INTO captures (raw_text, source, created_at) "
+        "VALUES ('from mcp', 'mcp', '2026-12-02T00:00:00Z')"
+    )
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    try:
+        conn.execute("UPDATE captures SET raw_text = 'changed' WHERE id = 1")
+        raise AssertionError("capture text became mutable")
+    except sqlite3.IntegrityError:
+        pass
+    conn.close()
+
+
 def test_unconfigured_spaces_move_to_attention_on_startup(tmp_path):
     path = str(tmp_path / "v1.db")
     build_v1(path)
@@ -123,7 +168,7 @@ def test_migrate_is_idempotent(tmp_path):
     build_v1(path)
     conn = db.connect(path)
     db.migrate(conn)
-    assert db.migrate(conn) == 25
+    assert db.migrate(conn) == 26
     assert conn.execute("SELECT COUNT(*) FROM captures").fetchone()[0] == 5
 
 
@@ -145,7 +190,7 @@ def test_0005_writes_off_reminders_that_are_already_due(tmp_path):
         )
     conn.commit()
 
-    assert db.migrate(conn) == 25
+    assert db.migrate(conn) == 26
     rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM items")}
     assert rows[1]["reminded_at"] is not None  # already due: written off
     assert rows[2]["reminded_at"] is None  # still ahead: will fire

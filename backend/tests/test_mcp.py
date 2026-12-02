@@ -260,6 +260,44 @@ def test_a_note_to_a_named_space_files_directly_and_says_who(served, url_client,
     assert item["via"] == via
 
 
+def test_inbox_space_is_reserved(served):
+    async def go():
+        async with session(served) as s:
+            err, before = await call(s, "list_spaces")
+            assert not err
+            err, text = await call(s, "create_space", name="inbox")
+            assert err and "reserved" in text
+            err, listed = await call(s, "list_spaces")
+            assert not err
+            assert listed["spaces"] == before["spaces"]
+
+    asyncio.run(go())
+
+
+def test_a_note_without_a_space_goes_to_the_classifier(served, monkeypatch):
+    set_classify_reply(monkeypatch, proposal(shape="note", text="worth keeping", space="home"))
+
+    async def go():
+        async with session(served) as s:
+            err, got = await call(s, "add_note", text="worth keeping")
+            assert not err and got["filed"] is False
+            assert "item" not in got
+            return got["capture_id"]
+
+    capture_id = asyncio.run(go())
+    for _ in range(100):
+        cap = api(served, "GET", f"/api/captures/{capture_id}").json()
+        if cap["status"] != "pending":
+            break
+        time.sleep(0.05)
+    assert cap["status"] != "pending"
+    assert len(cap["items"]) == 1
+    assert cap["items"][0]["shape"] == "note"
+    assert cap["items"][0]["space"] == "home"
+    assert cap["items"][0]["raw_text"] == "worth keeping"
+    assert cap["source"] == "mcp"
+
+
 def test_a_task_without_a_space_goes_to_the_classifier(served, monkeypatch):
     set_classify_reply(
         monkeypatch, proposal(shape="task", text="call the bank", space="finance", title="Call")

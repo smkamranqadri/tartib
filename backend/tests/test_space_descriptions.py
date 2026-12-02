@@ -36,7 +36,7 @@ def test_migration_adds_blank_fields_without_changing_existing_space_rows(tmp_pa
         assert db.migrate(conn, up_to=24) == 24
         conn.execute("INSERT INTO spaces(name, position, created_at) VALUES ('work', 0, 'then')")
         conn.commit()
-        assert db.migrate(conn) == 25
+        assert db.migrate(conn) == 26
         row = conn.execute(
             "SELECT description, description_updated_at FROM spaces WHERE name='work'"
         ).fetchone()

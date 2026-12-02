@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -13,6 +12,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from tartib.codex import CodexConfig, CodexError, Usage, run_json
+from tartib.space_names import valid_space_name
 from tartib.store import Example, SpaceContext, context_line, resolve_ref
 
 NULL_SPACE_CONFIDENCE_CAP = 0.6
@@ -442,9 +442,6 @@ def build_prompt(text: str, context: Context, correction: tuple[str, str] | None
     return prompt
 
 
-SPACE_NAME = re.compile(r"^[a-z0-9-]{1,24}$")
-
-
 def _resolve_duplicate(ref: str | None, context: Context) -> str | None:
     """An ordinal becomes the real item id, as a string; anything else becomes None.
 
@@ -475,7 +472,7 @@ def _clean_new_space(name: str | None, context: Context) -> str | None:
     if not name:
         return None
     proposed = str(name).strip().lower()
-    if proposed in context.spaces or not SPACE_NAME.match(proposed):
+    if proposed in context.spaces or not valid_space_name(proposed):
         return None
     return proposed
 

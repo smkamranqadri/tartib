@@ -67,6 +67,7 @@ async function main() {
   const context = await browser.newContext({ viewport: PHONE, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   const made = [];
+  const madeSpaces = [];
 
   try {
     await page.goto(URL);
@@ -236,6 +237,207 @@ async function main() {
         await page.waitForTimeout(1200); // let the queue drain before the next check
       }
     });
+
+    await check("QA-SN-R1 NO-09 offline text edits merge; thought replays once in order", async () => {
+      const created = await api(page, "POST", "/api/items", { shape: "note", space, text: `QA offline ${Date.now()}` });
+      made.push(created.id);
+      await page.goto(`${URL}/items/${created.id}`);
+      await page.locator(".text-body .md").waitFor({ timeout: 8000 });
+      await page.locator(".text-body .md").click();
+      const editor = page.locator(".cm-content");
+      await editor.waitFor({ timeout: 8000 });
+      const queue = () => page.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open("tartib", 2);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("pending-edits", "readonly");
+          const req = tx.objectStore("pending-edits").getAll();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+          tx.oncomplete = () => db.close();
+        };
+      }));
+      await context.setOffline(true);
+      try {
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type(`QA offline edit one ${created.id}`);
+        await page.getByText("waiting to send").waitFor({ timeout: 8000 });
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type(`QA offline edit two ${created.id}`);
+        await page.waitForTimeout(2200);
+        const thoughtBox = page.getByRole("textbox", { name: "New thought" });
+        await thoughtBox.fill(`QA offline thought ${created.id}`);
+        await page.locator(".thought-add button").click();
+        const pendingThought = page.locator(".thoughts li").filter({ hasText: `QA offline thought ${created.id}` });
+        await pendingThought.waitFor({ timeout: 8000 });
+        if (!(await pendingThought.getByText("waiting to send").count())) throw new Error("thought did not show waiting state");
+        const queued = await queue();
+        const edits = queued.filter((x) => x.item_id === created.id && x.kind === "edit");
+        const thoughts = queued.filter((x) => x.item_id === created.id && x.kind === "thought");
+        if (edits.length !== 1 || edits[0].edit.text !== `QA offline edit two ${created.id}`) throw new Error(`text edits did not merge: ${JSON.stringify(edits)}`);
+        if (thoughts.length !== 1 || thoughts[0].body !== `QA offline thought ${created.id}`) throw new Error(`thought was not queued: ${JSON.stringify(thoughts)}`);
+        const order = [];
+        const record = (req) => {
+          const u = new globalThis.URL(req.url());
+          if (u.pathname === `/api/items/${created.id}` && req.method() === "PATCH") order.push("edit");
+          if (u.pathname === `/api/items/${created.id}/thoughts` && req.method() === "POST") order.push("thought");
+        };
+        page.on("request", record);
+        await context.setOffline(false);
+        for (let i = 0; i < 40 && (await queue()).some((x) => x.item_id === created.id); i++) await page.waitForTimeout(250);
+        page.off("request", record);
+        const remaining = (await queue()).filter((x) => x.item_id === created.id);
+        if (remaining.length) throw new Error(`queue did not drain: ${JSON.stringify(remaining)}`);
+        const final = await api(page, "GET", `/api/items/${created.id}`);
+        const log = await api(page, "GET", `/api/items/${created.id}/thoughts`);
+        if (final.raw_text !== `QA offline edit two ${created.id}` || log.thoughts.filter((t) => t.body === `QA offline thought ${created.id}`).length !== 1) throw new Error("replay did not preserve merged text and exactly one thought");
+        if (order.indexOf("edit") < 0 || order.indexOf("thought") < 0 || order.indexOf("edit") > order.indexOf("thought")) throw new Error(`replay order ${JSON.stringify(order)}`);
+        await page.evaluate(() => { window.dispatchEvent(new Event("online")); window.dispatchEvent(new Event("pageshow")); });
+        await page.waitForTimeout(500);
+        const repeated = await api(page, "GET", `/api/items/${created.id}/thoughts`);
+        if (repeated.thoughts.filter((t) => t.body === `QA offline thought ${created.id}`).length !== 1) throw new Error("reconnect replay duplicated the thought");
+        return "two text writes merged to one queue entry; text then thought replayed once and queue drained";
+      } finally {
+        await context.setOffline(false);
+      }
+    });
+
+    await check("QA-SN-R1 NO-10 second-device edits retain conflict; Reload theirs and Keep mine resolve", async () => {
+      const reloadItem = await api(page, "POST", "/api/items", { shape: "note", space, text: `QA reload base ${Date.now()}` });
+      const keepItem = await api(page, "POST", "/api/items", { shape: "note", space, text: `QA keep base ${Date.now()}` });
+      made.push(reloadItem.id, keepItem.id);
+      for (const item of [reloadItem, keepItem]) {
+        await page.goto(`${URL}/items/${item.id}`);
+        await page.locator(".text-body .md").waitFor({ timeout: 8000 });
+      }
+      const secondary = await browser.newContext();
+      const other = await secondary.newPage();
+      try {
+        await other.request.post(`${URL}/api/login`, { data: { password: PASSWORD } });
+        await other.goto(URL);
+        await other.locator(".app").waitFor({ timeout: 10000 });
+        await context.setOffline(true);
+        for (const [item, text] of [[reloadItem, `QA offline mine ${reloadItem.id}`], [keepItem, `QA offline mine ${keepItem.id}`]]) {
+          await page.goto(`${URL}/items/${item.id}`);
+          await page.locator(".text-body .md").click();
+          await page.locator(".cm-content").waitFor({ timeout: 8000 });
+          await page.keyboard.press("Control+A");
+          await page.keyboard.type(text);
+          await page.getByText("waiting to send").waitFor({ timeout: 8000 });
+        }
+        const queuedOffline = await page.evaluate(() => new Promise((resolve, reject) => {
+          const req = indexedDB.open("tartib", 2);
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result, tx = db.transaction("pending-edits", "readonly"), all = tx.objectStore("pending-edits").getAll();
+            all.onsuccess = () => resolve(all.result);
+            all.onerror = () => reject(all.error);
+            tx.oncomplete = () => db.close();
+          };
+        }));
+        if (![reloadItem.id, keepItem.id].every((id) => queuedOffline.some((x) => x.item_id === id && x.kind === "edit"))) throw new Error("offline edits were not retained");
+        await api(other, "PATCH", `/api/items/${reloadItem.id}`, { text: `QA remote theirs ${reloadItem.id}` });
+        await api(other, "PATCH", `/api/items/${keepItem.id}`, { text: `QA remote theirs ${keepItem.id}` });
+        await context.setOffline(false);
+        await page.goto(`${URL}/items/${reloadItem.id}`);
+        const modal = page.getByText("Changed elsewhere since you opened it");
+        await modal.waitFor({ timeout: 12000 });
+        const held = await page.locator(".text-body").innerText();
+        if (!held.includes(`QA offline mine ${reloadItem.id}`)) throw new Error("conflict did not retain my text");
+        await page.getByRole("button", { name: "Reload theirs" }).tap();
+        await page.getByText(`QA remote theirs ${reloadItem.id}`, { exact: true }).waitFor({ timeout: 8000 });
+        const afterReload = await api(page, "GET", `/api/items/${reloadItem.id}`);
+        if (afterReload.raw_text !== `QA remote theirs ${reloadItem.id}`) throw new Error("Reload theirs did not keep server text");
+
+        await page.goto(`${URL}/items/${keepItem.id}`);
+        await page.getByText("Changed elsewhere since you opened it").waitFor({ timeout: 12000 });
+        if (!(await page.locator(".text-body").innerText()).includes(`QA offline mine ${keepItem.id}`)) throw new Error("Keep mine draft was lost");
+        await page.getByRole("button", { name: "Keep mine" }).tap();
+        const final = await api(page, "GET", `/api/items/${keepItem.id}`);
+        if (final.raw_text !== `QA offline mine ${keepItem.id}`) throw new Error("Keep mine did not overwrite remote text");
+        return "second-device version caused retained conflicts; Reload theirs and Keep mine each resolved correctly";
+      } finally {
+        await context.setOffline(false);
+        await secondary.close();
+      }
+    });
+
+    await check("QA-SN-R1 SP-08 offline space policy is explicit and does not write", async () => {
+      const name = `qa-offline-${String(Date.now()).slice(-6)}`;
+      madeSpaces.push(name);
+      await api(page, "POST", "/api/spaces", { name });
+      const secondary = await browser.newContext();
+      const other = await secondary.newPage();
+      try {
+        await page.goto(`${URL}/spaces/${name}`);
+        await page.locator(".pills.policy button").first().waitFor({ timeout: 8000 });
+        await other.request.post(`${URL}/api/login`, { data: { password: PASSWORD } });
+        await other.goto(URL);
+        await other.locator(".app").waitFor({ timeout: 10000 });
+        await context.setOffline(true);
+        await page.locator(".pills.policy button", { hasText: "Ask" }).tap();
+        await page.locator(".manage-error, .error").filter({ hasText: /fetch|network|offline/i }).waitFor({ timeout: 8000 });
+        await context.setOffline(false);
+        const after = await api(other, "GET", "/api/spaces");
+        if (after.policies[name] !== "auto") throw new Error(`offline policy write landed: ${after.policies[name]}`);
+        return "policy failure was shown; server kept AUTO and no offline mutation was replayed";
+      } finally {
+        await context.setOffline(false);
+        await api(other, "DELETE", `/api/spaces/${name}`).catch(() => {});
+        await secondary.close();
+      }
+    });
+
+    await check("QA-SN-R1 NO-11 cached read stays visible; missing editor chunk shows offline", async () => {
+      const marker = `QA offline read ${Date.now()}`;
+      const created = await api(page, "POST", "/api/items", { shape: "note", space, text: marker });
+      made.push(created.id);
+      await page.goto(`${URL}/items/${created.id}`);
+      await page.locator(".text-body .md").waitFor({ timeout: 8000 });
+      await page.evaluate(() => navigator.serviceWorker.ready);
+      const editorChunk = await page.evaluate(async () => {
+        const cache = await caches.open("tartib-shell-v1");
+        const keys = await cache.keys();
+        const hit = keys.find((r) => new URL(r.url).pathname.includes("MarkdownEditor"));
+        return hit?.url ?? null;
+      });
+      if (!editorChunk) throw new Error("service worker did not cache the editor chunk after it was loaded");
+      const removed = await page.evaluate(async (url) => {
+        const cache = await caches.open("tartib-shell-v1");
+        const deleted = await cache.delete(url);
+        return { deleted, remains: !!(await cache.match(url)) };
+      }, editorChunk);
+      if (!removed.deleted || removed.remains) throw new Error(`could not remove cached editor chunk: ${JSON.stringify(removed)}`);
+      const offlinePage = await context.newPage();
+      const cdp = await context.newCDPSession(offlinePage);
+      await cdp.send("Network.enable");
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+      await context.setOffline(true);
+      try {
+        await offlinePage.goto(`${URL}/items/${created.id}`);
+        await offlinePage.locator(".text-body").waitFor({ timeout: 8000 }).catch(() => { throw new Error("cached item page did not render"); });
+        const cachedText = await offlinePage.locator(".text-body").innerText();
+        if (!cachedText.includes(marker)) throw new Error(`cached item text missing: ${cachedText}`);
+        await offlinePage.locator(".text-body .md").click();
+        await offlinePage.waitForTimeout(1500);
+        const view = await offlinePage.evaluate(() => ({
+          editor: !!document.querySelector(".cm-editor"),
+          text: document.querySelector(".text-body")?.innerText ?? "",
+          status: document.querySelector(".save-state")?.innerText ?? "",
+        }));
+        if (view.editor) throw new Error("editor loaded after its cached chunk was removed and network disabled");
+        if (!view.text.includes(marker)) throw new Error("cached note text disappeared");
+        if (!/offline|unavailable|not saved|failed/i.test(`${view.text}\n${view.status}`)) throw new Error("unavailable editor state did not explain the connection");
+      } finally {
+        await context.setOffline(false);
+        await offlinePage.close();
+      }
+      const still = await api(page, "GET", `/api/items/${created.id}`);
+      if (still.id !== created.id) throw new Error("offline delete changed the item");
+      return "service worker served cached note; missing editor chunk showed offline state and note remained";
+    });
+
     // --- slice 27: the house rules editor ---
     await check("S27 house rules save, persist and clear", async () => {
       const before = (await api(page, "GET", "/api/config")).house_rules;
@@ -350,6 +552,200 @@ async function main() {
       return "second box ticked, code untouched";
     });
 
+    await check("QA-SN-R1 NO-01 direct note keeps capture and has no task fields", async () => {
+      const created = await api(page, "POST", "/api/items", {
+        shape: "note",
+        space,
+        text: `QA direct note ${Date.now()}`,
+        due: "2026-12-31",
+      });
+      made.push(created.id);
+      await page.goto(`${URL}/items/${created.id}`);
+      await page.locator(".text-body").waitFor({ timeout: 8000 });
+      const stored = await api(page, "GET", `/api/items/${created.id}`);
+      const capture = await api(page, "GET", `/api/captures/${created.capture_id}`);
+      if (stored.stage !== "filed" || stored.shape !== "note" || stored.space !== space) throw new Error("direct note was not filed as a note");
+      if (stored.due !== null || stored.status !== "open") throw new Error("note acquired task fields");
+      if (capture.direct !== 1 || capture.raw_text !== stored.raw_text || capture.status !== "done") throw new Error("original capture was not retained");
+      return "filed directly as a note; due ignored and original capture retained";
+    });
+
+    await check("QA-SN-R1 NO-03 title row flattens markdown without changing stored text", async () => {
+      const raw = `## **QA title ${Date.now()}**\n\nbody`;
+      const created = await api(page, "POST", "/api/items", { shape: "note", space, text: raw });
+      made.push(created.id);
+      await page.goto(`${URL}/spaces/${space}`);
+      const row = page.locator(".lines li").filter({ hasText: raw.match(/QA title (\d+)/)?.[0] });
+      await row.waitFor({ timeout: 8000 });
+      const title = await row.locator(".line").innerText();
+      if (!title.includes("QA title") || title.includes("**") || title.includes("##")) throw new Error(`row title was not flattened: ${title}`);
+      const stored = await api(page, "GET", `/api/items/${created.id}`);
+      if (stored.raw_text !== raw) throw new Error("stored markdown changed");
+      return "row title flattened; source markdown stayed byte-for-byte unchanged";
+    });
+
+    await check("QA-SN-R1 NO-04 markdown blocks HTML, remote images, and unsafe hrefs", async () => {
+      const stamp = Date.now();
+      const raw = `QA safe markdown ${stamp}\n\n<img src="https://qa.invalid/track.png" onerror="alert(1)">\n\n![remote](https://qa.invalid/pixel.png)\n\n[unsafe](javascript:alert(1))`;
+      const created = await api(page, "POST", "/api/items", { shape: "note", space, text: raw });
+      made.push(created.id);
+      let remoteRequests = 0;
+      await page.route("https://qa.invalid/**", async (route) => {
+        remoteRequests++;
+        await route.abort();
+      });
+      await page.goto(`${URL}/items/${created.id}`);
+      await page.locator(".text-body").getByText(`QA safe markdown ${stamp}`).waitFor({ timeout: 8000 });
+      const dom = await page.locator(".text-body").evaluate((root) => ({
+        images: root.querySelectorAll("img").length,
+        executable: root.querySelectorAll("script, iframe, svg, [onerror], [onclick]").length,
+        unsafe: [...root.querySelectorAll("a")].filter((a) => /^\s*javascript:/i.test(a.getAttribute("href") || "")).length,
+        literalHtml: root.textContent.includes('<img src="https://qa.invalid/track.png"'),
+      }));
+      const stored = await api(page, "GET", `/api/items/${created.id}`);
+      if (dom.images || dom.executable || dom.unsafe || !dom.literalHtml || remoteRequests) throw new Error(`unsafe markdown DOM/network: ${JSON.stringify({ ...dom, remoteRequests })}`);
+      if (stored.raw_text !== raw) throw new Error("unsafe-looking source was altered");
+      return "HTML stayed text; no image, executable node, unsafe link, or remote request";
+    });
+
+    await check("QA-SN-R1 NO-05 uppercase and nested checklist boxes tick only their markers", async () => {
+      const raw = `QA checklist ${Date.now()}\n\n- [ ] lower\n- [X] uppercase\n  - [ ] nested\n\n\`\`\`md\n- [ ] code\n\`\`\``;
+      const created = await api(page, "POST", "/api/items", { shape: "note", space, text: raw });
+      made.push(created.id);
+      await page.goto(`${URL}/items/${created.id}`);
+      const boxes = page.locator(".text-body .md li.md-task > input");
+      await boxes.nth(1).waitFor({ timeout: 8000 });
+      await boxes.nth(1).tap();
+      await boxes.nth(2).tap();
+      const expected = raw.replace("- [X] uppercase", "- [ ] uppercase").replace("  - [ ] nested", "  - [x] nested");
+      let stored = await api(page, "GET", `/api/items/${created.id}`);
+      for (let i = 0; i < 40 && stored.raw_text !== expected; i++) {
+        await page.waitForTimeout(100);
+        stored = await api(page, "GET", `/api/items/${created.id}`);
+      }
+      if (stored.raw_text !== expected) throw new Error(`unexpected marker changes: ${JSON.stringify(stored.raw_text)}`);
+      return "uppercase box cleared, nested box ticked, other text and code unchanged";
+    });
+
+    // --- QA-SN-R1: Spaces management and note filters ---
+    await check("QA-SN-R1 SP-01 reserved and invalid space names", async () => {
+      await page.goto(`${URL}/spaces`);
+      const stamp = Date.now();
+      const name = `qa-sp-${String(stamp).slice(-6)}`;
+      madeSpaces.push(name);
+      await page.getByRole("button", { name: "+ New space" }).tap();
+      const form = page.locator(".name-form");
+      await form.waitFor({ timeout: 8000 });
+      for (const bad of ["inbox", "has space", "-lead"]) {
+        await page.getByLabel("New space name").fill(bad);
+        await page.getByRole("button", { name: "Create" }).tap();
+        await page.locator(".name-form .error").waitFor({ timeout: 8000 });
+        if (await page.url().includes("/spaces/")) throw new Error(`created ${bad}`);
+      }
+      await page.getByLabel("New space name").fill(name);
+      await page.getByRole("button", { name: "Create" }).tap();
+      await page.waitForURL(`**/spaces/${name}`, { timeout: 8000 });
+      const apiSpace = (await api(page, "GET", "/api/spaces")).spaces;
+      if (!apiSpace.includes(name)) throw new Error("created space missing from API");
+      await api(page, "DELETE", `/api/spaces/${name}`);
+      return "invalid names rejected; a valid space was created and removed";
+    });
+
+    await check("QA-SN-R1 SP-02 rename and SP-03 delete", async () => {
+      const stamp = Date.now();
+      const name = `qa-sp-${String(stamp).slice(-6)}`;
+      const renamed = `${name}-renamed`;
+      madeSpaces.push(name, renamed);
+      await api(page, "POST", "/api/spaces", { name });
+      const note = await api(page, "POST", "/api/items", {
+        shape: "note",
+        space: name,
+        text: `QA rename note ${stamp}\n\nlinks to [[space:${name}]]`,
+      });
+      made.push(note.id);
+      await api(page, "PATCH", `/api/spaces/${name}`, { name: renamed });
+      await page.goto(`${URL}/spaces/${renamed}`);
+      const got = await api(page, "GET", `/api/items/${note.id}`);
+      if (got.space !== renamed) throw new Error(`item space ${got.space}`);
+      if (!got.raw_text.includes(`[[space:${renamed}]]`)) throw new Error(`link not rewritten: ${got.raw_text}`);
+      if (got.raw_text.includes(`[[space:${name}]]`)) throw new Error(`old link remains: ${got.raw_text}`);
+      await api(page, "DELETE", `/api/items/${note.id}`);
+      await api(page, "DELETE", `/api/spaces/${renamed}`);
+      // Non-empty deletion is blocked before approval.
+      await api(page, "POST", "/api/spaces", { name });
+      const note2 = await api(page, "POST", "/api/items", { shape: "note", space: name, text: "QA delete space note" });
+      made.push(note2.id);
+      try {
+        await page.goto(`${URL}/spaces/${name}`);
+        const del = page.getByRole("button", { name: "Delete" });
+        if (!(await del.first().isDisabled())) throw new Error("delete is enabled while the space is not empty");
+        await api(page, "DELETE", `/api/items/${note2.id}`);
+        await page.goto(`${URL}/spaces/${name}`);
+        await page.getByRole("button", { name: "Delete" }).waitFor({ timeout: 8000 });
+        if (await page.getByRole("button", { name: "Delete" }).first().isDisabled()) throw new Error("delete stayed disabled after emptying");
+        await page.getByRole("button", { name: "Delete" }).first().tap();
+        await page.getByRole("button", { name: "Delete space" }).tap();
+        await page.waitForURL(`**/spaces`, { timeout: 8000 });
+        const spaces = (await api(page, "GET", "/api/spaces")).spaces;
+        if (spaces.includes(name)) throw new Error("deleted space remains");
+      } finally {
+        await api(page, "DELETE", `/api/spaces/${name}`).catch(() => {});
+      }
+      return "rename carried the item and rewrote its space link; nonempty delete stayed disabled, then empty delete removed it";
+    });
+
+    await check("QA-SN-R1 SP-04 filing policy", async () => {
+      const name = `qa-sp-${String(Date.now()).slice(-6)}`;
+      madeSpaces.push(name);
+      await api(page, "POST", "/api/spaces", { name });
+      try {
+        await page.goto(`${URL}/spaces/${name}`);
+        for (const policy of ["Ask", "File", "Auto"]) {
+          await page.locator('.pills.policy button', { hasText: policy }).tap();
+          await page.waitForTimeout(300);
+          const policies = (await api(page, "GET", "/api/spaces")).policies;
+          const expected = policy.toLowerCase();
+          if (policies[name] !== expected) throw new Error(`policy ${policies[name]}, expected ${expected}`);
+        }
+        return "AUTO / ASK / FILE selections persisted";
+      } finally {
+        await api(page, "DELETE", `/api/spaces/${name}`).catch(() => {});
+      }
+    });
+
+    await check("QA-SN-R1 SP-07 note filter and navigation", async () => {
+      const name = `qa-sp-${String(Date.now()).slice(-6)}`;
+      madeSpaces.push(name);
+      await api(page, "POST", "/api/spaces", { name });
+      const note = await api(page, "POST", "/api/items", { shape: "note", space: name, text: "QA filter note" });
+      made.push(note.id);
+      const task = await api(page, "POST", "/api/items", { shape: "task", space: name, text: "QA filter task" });
+      made.push(task.id);
+      try {
+        await page.goto(`${URL}/spaces/${name}`);
+        await page.getByRole("button", { name: /Notes/ }).tap();
+        if (!(await page.locator(".lines li", { hasText: "QA filter note" }).count())) throw new Error("note missing under Notes");
+        if (await page.locator(".lines li", { hasText: "QA filter task" }).count()) throw new Error("task appeared under Notes");
+        await page.getByRole("button", { name: /All/ }).tap();
+        if (!(await page.locator(".lines li", { hasText: "QA filter note" }).count())) throw new Error("note missing under All");
+        if (!(await page.locator(".lines li", { hasText: "QA filter task" }).count())) throw new Error("task missing under All");
+        await page.locator(".lines li .line", { hasText: "QA filter note" }).first().tap();
+        if (!page.url().includes(`item=${note.id}`)) throw new Error(`item not opened: ${page.url()}`);
+        const desktop = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+        const desk = await desktop.newPage();
+        try {
+          await desk.request.post(`${URL}/api/login`, { data: { password: PASSWORD } });
+          await desk.goto(`${URL}/spaces/${name}?item=${note.id}`);
+          await desk.locator(".split-item .text-body").waitFor({ timeout: 10000 });
+          return "note filter and split-pane navigation work";
+        } finally {
+          await desktop.close();
+        }
+      } finally {
+        await api(page, "DELETE", `/api/spaces/${name}`).catch(() => {});
+      }
+    });
+
     // --- slice 31: the first line is the title ---
     await check("S31 the title is shown once, as a title", async () => {
       const titled = await api(page, "POST", "/api/items", {
@@ -375,9 +771,11 @@ async function main() {
     });
 
     // --- slice 31: every question asks in a modal ---
-    await check("S31 delete asks in a modal; Escape keeps the item", async () => {
+    await check("QA-SN-R1 NO-12 delete modal Escape keeps note; confirm removes only item", async () => {
       const doomed = await api(page, "POST", "/api/items", { shape: "note", space, text: "UI check delete" });
       made.push(doomed.id);
+      const captureId = doomed.capture_id;
+      await api(page, "POST", `/api/items/${doomed.id}/thoughts`, { body: "delete with its thought" });
       await page.goto(`${URL}/items/${doomed.id}`);
       const del = page.locator(".item-aside button.danger", { hasText: "Delete" });
       await del.waitFor({ timeout: 8000 });
@@ -401,7 +799,11 @@ async function main() {
       await page.waitForTimeout(800);
       const gone = await page.evaluate((id) => fetch(`/api/items/${id}`).then((r) => r.status), doomed.id);
       if (gone !== 404) throw new Error(`after confirming: ${gone}`);
-      return "asked, Escape kept it, confirm deleted it";
+      const capture = await api(page, "GET", `/api/captures/${captureId}`);
+      const thoughtsStatus = await page.evaluate((id) => fetch(`/api/items/${id}/thoughts`).then((r) => r.status), doomed.id);
+      if (!capture || capture.raw_text !== "UI check delete" || capture.status !== "done") throw new Error("original capture was removed or changed");
+      if (thoughtsStatus !== 404) throw new Error(`deleted item thought log returned ${thoughtsStatus}`);
+      return "Escape kept note; confirm removed item/thoughts while capture stayed";
     });
 
     // --- slice 32: Pick for me ---
@@ -448,7 +850,7 @@ async function main() {
       });
       made.push(source.id);
       await page.goto(`${URL}/items/${source.id}`);
-      const link = page.locator(".text-body a.md-link");
+      const link = page.locator(`.text-body a.md-link[href="/items/${target.id}"]`);
       await link.waitFor({ timeout: 8000 });
       if ((await link.getAttribute("href")) !== `/items/${target.id}`) throw new Error(`href ${await link.getAttribute("href")}`);
       const missing = page.locator(".text-body .md-link-missing");
@@ -692,9 +1094,24 @@ async function main() {
       }
     });
 
-    await check("S37 a thought is edited, marked, and deleted with the count following", async () => {
+    await check("QA-SN-R1 NO-08 thoughts append, search, preserve editor, edit, and delete", async () => {
       await api(page, "POST", `/api/items/${note.id}/thoughts`, { body: "UI check thought" });
       await api(page, "POST", `/api/items/${note.id}/thoughts`, { body: "UI check second" });
+      await page.goto(`${URL}/items/${note.id}`);
+      await page.locator(".thoughts li", { hasText: "UI check second" }).waitFor({ timeout: 5000 }).catch(() => { throw new Error("appended thought did not render"); });
+      await page.locator(".text-body .md").tap();
+      const editor = page.locator(".cm-content");
+      await editor.waitFor({ timeout: 8000 }).catch(() => { throw new Error("note editor did not open"); });
+      const draft = "An unsaved editor draft";
+      await page.keyboard.press("Control+A");
+      await page.keyboard.type(draft);
+      await api(page, "POST", `/api/items/${note.id}/thoughts`, { body: "UI search thought marker" });
+      if ((await editor.innerText()) !== draft) throw new Error("adding a thought disturbed the open editor");
+      await page.goto(`${URL}/spaces`);
+      await page.getByRole("searchbox", { name: "Search" }).fill("UI search thought marker");
+      const searchResult = await api(page, "GET", `/api/items?q=${encodeURIComponent("UI search thought marker")}`);
+      if (!searchResult.items.some((item) => item.id === note.id)) throw new Error("search did not find item by thought text");
+      await page.locator(".result-group .rows li").first().waitFor({ timeout: 8000 }).catch(() => { throw new Error("search result was not rendered"); });
       await page.goto(`${URL}/items/${note.id}`);
       const first = page.locator(".thoughts li").filter({ hasText: "UI check thought" });
       await first.locator("button", { hasText: "Edit" }).tap();
@@ -707,10 +1124,10 @@ async function main() {
       await second.waitFor({ state: "detached", timeout: 5000 });
       const got = await api(page, "GET", `/api/items/${note.id}/thoughts`);
       const bodies = got.thoughts.map((t) => t.body);
-      if (JSON.stringify(bodies) !== JSON.stringify(["UI check thought, revised"])) throw new Error(JSON.stringify(bodies));
+      if (JSON.stringify(bodies) !== JSON.stringify(["UI check thought, revised", "UI search thought marker"])) throw new Error(JSON.stringify(bodies));
       const item = await api(page, "GET", `/api/items/${note.id}`);
-      if (item.thought_count !== 1) throw new Error(`thought_count ${item.thought_count}`);
-      return "Edit -> Save marks it edited; Delete -> confirm removes it; count 1";
+      if (item.thought_count !== 2) throw new Error(`thought_count ${item.thought_count}`);
+      return "append and search work; open draft survives thought write; edit/delete persist and count follows";
     });
 
     await check("Space descriptions render and edit on desktop and 390px phone", async () => {
@@ -721,48 +1138,78 @@ async function main() {
         description: sample, updated_at: before.updated_at,
       });
 
-      await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.goto(`${URL}/spaces/${space}`);
-      await page.getByText(sample, { exact: true }).waitFor();
-      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("desktop horizontal overflow");
-      const row = page.locator(".title-row");
-      const [head, actions] = await Promise.all([row.locator(".page-head").boundingBox(), row.locator(".title-actions").boundingBox()]);
-      if (!head || !actions || Math.abs((head.y + head.height / 2) - (actions.y + actions.height / 2)) > 38) throw new Error("desktop title actions are detached from heading");
-      if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-desktop.png` });
-      await page.getByRole("button", { name: "Edit description" }).click();
-      const dialog = page.locator("dialog[open]");
-      await dialog.waitFor();
-      if ((await dialog.locator("textarea").inputValue()) !== sample) throw new Error(`editor did not load saved description: ${JSON.stringify(await dialog.locator("textarea").inputValue())}`);
-      if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-desktop-modal.png` });
-      await dialog.getByRole("button", { name: "Cancel" }).click();
+      try {
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.goto(`${URL}/spaces/${space}`);
+        await page.getByText(sample, { exact: true }).waitFor();
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("desktop horizontal overflow");
+        const row = page.locator(".title-row");
+        const [head, actions] = await Promise.all([row.locator(".page-head").boundingBox(), row.locator(".title-actions").boundingBox()]);
+        if (!head || !actions || Math.abs((head.y + head.height / 2) - (actions.y + actions.height / 2)) > 38) throw new Error("desktop title actions are detached from heading");
+        if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-desktop.png` });
+        await page.getByRole("button", { name: "Edit description" }).click();
+        const dialog = page.locator("dialog[open]");
+        await dialog.waitFor();
+        if ((await dialog.locator("textarea").inputValue()) !== sample) throw new Error(`editor did not load saved description: ${JSON.stringify(await dialog.locator("textarea").inputValue())}`);
+        if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-desktop-modal.png` });
+        const draft = "QA description draft survives a stale save.";
+        const remote = "QA description saved by the other writer.";
+        await dialog.locator("textarea").fill(draft);
+        await api(page, "PUT", `/api/spaces/${encodeURIComponent(space)}/description`, {
+          description: remote,
+          updated_at: set.updated_at,
+        });
+        await dialog.getByRole("button", { name: "Save" }).click();
+        await dialog.getByRole("alert").filter({ hasText: /changed elsewhere/i }).waitFor({ timeout: 8000 });
+        if ((await dialog.locator("textarea").inputValue()) !== draft) throw new Error("stale save discarded the local draft");
+        await dialog.getByRole("button", { name: "Use latest version" }).click();
+        for (let i = 0; i < 40 && (await dialog.locator("textarea").inputValue()) !== remote; i++) {
+          await page.waitForTimeout(100);
+        }
+        if ((await dialog.locator("textarea").inputValue()) !== remote) throw new Error("Use latest did not load the concurrent description");
+        const current = (await api(page, "GET", "/api/spaces")).descriptions[space];
+        await api(page, "PUT", `/api/spaces/${encodeURIComponent(space)}/description`, {
+          description: sample,
+          updated_at: current.updated_at,
+        });
+        await dialog.getByRole("button", { name: "Cancel" }).click();
 
-      await page.setViewportSize(PHONE);
-      await page.goto(`${URL}/spaces/${space}`);
-      await page.getByText(sample, { exact: true }).waitFor();
-      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("phone horizontal overflow");
-      if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-phone.png` });
-      await page.getByRole("button", { name: "Edit description" }).tap();
-      const phoneDialog = page.locator("dialog[open]");
-      await phoneDialog.waitFor();
-      if ((await phoneDialog.locator("textarea").inputValue()) !== sample) throw new Error("phone editor did not load description");
-      // Playwright's mobile tap flash otherwise persists into the screenshot behind the dialog.
-      await page.mouse.move(4, 4);
-      await page.waitForTimeout(900);
-      if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-phone-modal.png` });
-      await page.goto(`${URL}/spaces`);
-      const card = page.locator(".space-card").filter({ hasText: space });
-      await card.locator(".space-description-preview").getByText(sample, { exact: true }).waitFor();
-      await page.goto(`${URL}/spaces/${space}`);
-      await page.getByText(sample, { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Edit description" }).tap();
-      const clearDialog = page.locator("dialog[open]");
-      await clearDialog.waitFor();
-      await clearDialog.locator("textarea").fill("");
-      await clearDialog.getByRole("button", { name: "Save" }).tap();
-      await page.getByRole("button", { name: "Add a description" }).waitFor();
-      const after = (await api(page, "GET", "/api/spaces")).descriptions[space];
-      if (after.description !== "" || !(after.updated_at > set.updated_at)) throw new Error("clear did not advance its token");
-      return "desktop and phone description row/editor; phone clear advanced the token";
+        await page.setViewportSize(PHONE);
+        await page.goto(`${URL}/spaces/${space}`);
+        await page.getByText(sample, { exact: true }).waitFor();
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("phone horizontal overflow");
+        if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-phone.png` });
+        await page.getByRole("button", { name: "Edit description" }).tap();
+        const phoneDialog = page.locator("dialog[open]");
+        await phoneDialog.waitFor();
+        if ((await phoneDialog.locator("textarea").inputValue()) !== sample) throw new Error("phone editor did not load description");
+        // Playwright's mobile tap flash otherwise persists into the screenshot behind the dialog.
+        await page.mouse.move(4, 4);
+        await page.waitForTimeout(900);
+        if (DESIGN_EXPORTS) await page.screenshot({ path: `${DESIGN_EXPORTS}/space-phone-modal.png` });
+        await page.goto(`${URL}/spaces`);
+        const card = page.locator(".space-card").filter({ hasText: space });
+        await card.locator(".space-description-preview").getByText(sample, { exact: true }).waitFor();
+        await page.goto(`${URL}/spaces/${space}`);
+        await page.getByText(sample, { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Edit description" }).tap();
+        const clearDialog = page.locator("dialog[open]");
+        await clearDialog.waitFor();
+        await clearDialog.locator("textarea").fill("");
+        await clearDialog.getByRole("button", { name: "Save" }).tap();
+        await page.getByRole("button", { name: "Add a description" }).waitFor();
+        const after = (await api(page, "GET", "/api/spaces")).descriptions[space];
+        if (after.description !== "" || !(after.updated_at > set.updated_at)) throw new Error("clear did not advance its token");
+        return "desktop and phone editors; stale save kept the draft, Use latest worked, phone clear advanced the token";
+      } finally {
+        const current = (await api(page, "GET", "/api/spaces")).descriptions[space];
+        if (current.description !== before.description) {
+          await api(page, "PUT", `/api/spaces/${encodeURIComponent(space)}/description`, {
+            description: before.description,
+            updated_at: current.updated_at,
+          });
+        }
+      }
     });
 
     // --- the needs-attention cycle (Tartib #243 and #228) ---
@@ -940,6 +1387,7 @@ async function main() {
 
   } finally {
     for (const id of made) await api(page, "DELETE", `/api/items/${id}`).catch(() => {});
+    for (const name of madeSpaces) await api(page, "DELETE", `/api/spaces/${name}`).catch(() => {});
     await browser.close();
   }
 

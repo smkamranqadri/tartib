@@ -13,6 +13,7 @@ ordered yet.
 
 Approved, not yet planned. Each gets a plan file when it comes up:
 
+- **Full space-page search.** Search all matching filed items in the current space, including note/task text and thoughts, not only the first 200 loaded rows. Owner chose to keep this separate from Mode A QA on 2026-11-30; see `qa-spaces-notes.md`. Needs an approved product slice and scenario revision.
 - **Ask becoming continuous.** Carried out of backlog entry 14 when it shipped as slice 27,
   because it is the one part that did not: Ask carries exactly one turn today (slice 26) -- the
   client sends the previous question and the items that answered it, and the server keeps no

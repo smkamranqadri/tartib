@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from typing import Literal
 
@@ -19,12 +18,10 @@ from tartib.space_descriptions import (
     set_space_description,
     space_description,
 )
+from tartib.space_names import NAME_RE, RESERVED_NAMES, valid_space_name
 from tartib.store import list_spaces, rewrite_space_links, space_policies
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_auth)])
-
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,23}$")
-
 
 def clean_name(raw: str) -> str:
     name = raw.strip().lower()
@@ -33,6 +30,8 @@ def clean_name(raw: str) -> str:
             status_code=422,
             detail="space names are 1 to 24 characters: lowercase letters, digits, dashes",
         )
+    if name in RESERVED_NAMES:
+        raise HTTPException(status_code=422, detail="inbox is reserved")
     return name
 
 
@@ -41,7 +40,7 @@ def seed_spaces(conn: sqlite3.Connection, names: tuple[str, ...] | list[str]) ->
     if conn.execute("SELECT COUNT(*) FROM spaces").fetchone()[0]:
         return 0
     now = utcnow_iso()
-    rows = [(n, i, now) for i, n in enumerate(names) if NAME_RE.match(n)]
+    rows = [(n, i, now) for i, n in enumerate(names) if valid_space_name(n)]
     conn.executemany("INSERT INTO spaces (name, position, created_at) VALUES (?, ?, ?)", rows)
     conn.commit()
     return len(rows)

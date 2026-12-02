@@ -9,7 +9,7 @@ from tests.conftest import PASSWORD, capture, make_settings, proposal, records, 
 
 
 def test_seeded_from_env_once(tmp_path):
-    settings = make_settings(tmp_path, TARTIB_SPACES="alpha,beta")
+    settings = make_settings(tmp_path, TARTIB_SPACES="alpha,inbox,beta")
     with TestClient(create_app(settings)) as c:
         c.headers["Authorization"] = f"Bearer {PASSWORD}"
         assert c.get("/api/spaces").json()["spaces"] == ["alpha", "beta"]
@@ -35,6 +35,13 @@ def test_create_validation(auth):
     r = auth.post("/api/spaces", json={"name": "Side-Projects"})
     assert r.status_code == 201 and r.json()["name"] == "side-projects"
     assert "side-projects" in auth.get("/api/config").json()["spaces"]
+
+
+def test_inbox_space_is_reserved(auth):
+    before = auth.get("/api/spaces").json()["spaces"]
+    r = auth.post("/api/spaces", json={"name": "inbox"})
+    assert r.status_code == 422
+    assert auth.get("/api/spaces").json()["spaces"] == before
 
 
 def test_rename_carries_items_and_brief(ai_client, monkeypatch):

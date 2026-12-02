@@ -862,6 +862,11 @@ def test_a_proposed_space_failing_the_name_rules_is_dropped(ai_client, monkeypat
     assert capture(ai_client, "x")["items"][0]["proposal"]["new_space"] is None
 
 
+def test_a_proposed_reserved_space_is_dropped(ai_client, monkeypatch):
+    set_classify_reply(monkeypatch, _dup_proposal(space=None, new_space="inbox", confidence=0.5))
+    assert capture(ai_client, "x")["items"][0]["proposal"]["new_space"] is None
+
+
 def test_a_proposed_space_does_nothing_until_it_is_accepted(ai_client, monkeypatch):
     set_classify_reply(monkeypatch, _dup_proposal(space=None, new_space="car", confidence=0.5))
     item = capture(ai_client, "service the car")["items"][0]

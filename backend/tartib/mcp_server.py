@@ -229,7 +229,7 @@ def build(app, settings: Settings) -> tuple[MCPServer, Route]:
         now = utcnow_iso()
         cur = c.execute(
             "INSERT INTO captures (raw_text, source, created_at, status, classified_at, direct,"
-            " client) VALUES (?, 'api', ?, ?, ?, ?, ?)",
+            " client) VALUES (?, 'mcp', ?, ?, ?, ?, ?)",
             (text, now, "done" if direct else "pending", now if direct else None,
              1 if direct else 0, client),
         )
