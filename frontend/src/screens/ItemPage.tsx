@@ -59,6 +59,7 @@ export default function ItemPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const pending = usePending();
   const [msg, setMsg] = useState<string | null>(null);
+  const [fieldSavedAt, setFieldSavedAt] = useState<{ itemId: number; updatedAt: string } | null>(null);
   // An edit the server refused because the item moved on elsewhere, kept so it can be sent anyway.
   const [conflict, setConflict] = useState<Edit | null>(null);
 
@@ -108,11 +109,16 @@ export default function ItemPage({
   }
   /** Real edits carry the version this page loaded. False when refused as stale: the edit is
    *  held in `conflict` for the person to reload over or send anyway. */
-  async function saveChecked(edit: Edit, keepalive = false): Promise<boolean> {
+  async function saveChecked(edit: Edit, keepalive = false): Promise<Item | false> {
     try {
-      land(await editItem(itemId, { ...edit, expected_updated_at: item?.updated_at ?? undefined }, keepalive));
+      const next = await editItem(
+        itemId,
+        { ...edit, expected_updated_at: item?.updated_at ?? undefined },
+        keepalive,
+      );
+      land(next);
       setConflict(null);
-      return true;
+      return next;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setConflict(edit);
@@ -120,6 +126,13 @@ export default function ItemPage({
       }
       throw err;
     }
+  }
+  async function saveFields(edit: Edit): Promise<boolean> {
+    setFieldSavedAt(null);
+    const next = await saveChecked(edit);
+    if (!next) return false;
+    setFieldSavedAt({ itemId, updatedAt: next.updated_at ?? "" });
+    return true;
   }
   async function reloadItem() {
     const fresh = await getItem(itemId);
@@ -143,9 +156,9 @@ export default function ItemPage({
    *  refusal must pause the loop rather than surface as an unhandled rejection every 2s. */
   async function saveText(next: string, keepalive = false): Promise<SaveResult> {
     try {
-      const ok = await saveChecked({ text: next }, keepalive);
+      const saved = await saveChecked({ text: next }, keepalive);
       setMsg(null);
-      return ok ? "ok" : "conflict";
+      return saved ? "ok" : "conflict";
     } catch (err) {
       /* The network rather than the server: the text becomes a queued edit, which is what lets
          the editor stop saying "not saved" and start saying "waiting to send" (slice 25). */
@@ -302,9 +315,12 @@ export default function ItemPage({
           // An item sent back for its links (slice 34) files back as it is, not as first proposed.
           fromProposal={waiting && item.wait_reason !== "relink"}
           spaces={spaces}
+          savedNotice={
+            !!fieldSavedAt && fieldSavedAt.itemId === item.id && fieldSavedAt.updatedAt === item.updated_at
+          }
           submitLabel={waiting ? "Approve" : "Save"}
           requireSpace
-          onSubmit={waiting ? approve : async (edit) => void (await saveChecked(edit))}
+          onSubmit={waiting ? approve : saveFields}
           onCancel={() => {}}
           hideCancel
           inline

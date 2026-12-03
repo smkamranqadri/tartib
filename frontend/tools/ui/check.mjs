@@ -374,6 +374,31 @@ async function main() {
       return "once, styled";
     });
 
+    await check("Task field edits keep their Saved confirmation", async () => {
+      const task = await api(page, "POST", "/api/items", {
+        shape: "task",
+        space,
+        text: "UI check task field save",
+      });
+      made.push(task.id);
+      await page.goto(`${URL}/items/${task.id}`);
+      await page.getByRole("button", { name: /^Edit/ }).click();
+
+      const due = "2099-01-02";
+      const remind = "2099-01-02T15:45";
+      const expectedRemindAt = await page.evaluate((value) => new Date(value).toISOString(), remind);
+      await page.locator('input[type="date"]').fill(due);
+      await page.locator('input[type="datetime-local"]').fill(remind);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByText("Saved", { exact: true }).waitFor({ timeout: 5000 });
+
+      const saved = await api(page, "GET", `/api/items/${task.id}`);
+      if (saved.due !== due || Date.parse(saved.remind_at) !== Date.parse(expectedRemindAt)) {
+        throw new Error(`fields not persisted: ${JSON.stringify({ due: saved.due, remind_at: saved.remind_at })}`);
+      }
+      return "Saved remains visible after the editor refresh; due and reminder persisted";
+    });
+
     // --- slice 31: every question asks in a modal ---
     await check("S31 delete asks in a modal; Escape keeps the item", async () => {
       const doomed = await api(page, "POST", "/api/items", { shape: "note", space, text: "UI check delete" });

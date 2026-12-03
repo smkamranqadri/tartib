@@ -7,11 +7,12 @@ interface Props {
   item: Item;
   /** Start from the proposal instead of the item's own fields (Needs Attention). */
   fromProposal?: boolean;
+  savedNotice?: boolean;
   spaces: string[];
   submitLabel: string;
   /** Filing needs a space; the submit button stays disabled until one is picked. */
   requireSpace?: boolean;
-  onSubmit: (edit: Edit) => Promise<void>;
+  onSubmit: (edit: Edit) => Promise<boolean | void>;
   onCancel: () => void;
   hideCancel?: boolean;
   inline?: boolean;
@@ -20,6 +21,7 @@ interface Props {
 export default function ItemEditor({
   item,
   fromProposal,
+  savedNotice = false,
   spaces,
   submitLabel,
   requireSpace,
@@ -50,8 +52,8 @@ export default function ItemEditor({
       edit.remind_at = fromLocalInput(remind);
     }
     try {
-      await onSubmit(edit);
-      setSaved(true);
+      const accepted = await onSubmit(edit);
+      setSaved(accepted !== false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "failed");
     } finally {
@@ -90,7 +92,7 @@ export default function ItemEditor({
       )}
       <div className="editor-actions">
         {error && <span className="error">{error}</span>}
-        {saved && !error && <span className="muted">Saved</span>}
+        {(saved || savedNotice) && !error && <span className="muted">Saved</span>}
         {missingSpace && !error && <span className="muted">Pick a space to file</span>}
         {!hideCancel && (
           <button type="button" className="ghost" onClick={onCancel} disabled={busy}>
