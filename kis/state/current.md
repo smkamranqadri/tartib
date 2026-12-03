@@ -2,9 +2,8 @@
 
 - Local server, SSH, domain, secrets, and Codex-runbook details are in gitignored
   `kis/state/private.md`; never publish them.
-- Branch: `main`, one local KIS-only commit ahead of `origin/main`; sole primary worktree remains.
-  Preserve unrelated `.gitignore`, `.agents/skills/`, and `.opencode/` changes. The save-confirmation
-  fix is uncommitted in `ItemEditor.tsx`, `ItemPage.tsx`, and `frontend/tools/ui/check.mjs`.
+- Branch: `main` at `2a5eb48`, synced to `origin/main`; only the primary worktree remains. Preserve
+  unrelated uncommitted `.gitignore`, `.agents/skills/`, and `.opencode/` changes; no PR for this fix.
 - **Live: `v2.10`**, deployed by the owner on 2026-11-09; release records: `../intent/history.md`.
   Public check: health `{"ok":true,"ai":true}`, HTTP redirects to HTTPS, `/mcp` and `/api/today`
   require auth. Image digest: `sha256:dda390bdd5e80937744ab14739009d2ec9c624238f55f3d1e9f5b20381c91f03`.
@@ -14,21 +13,19 @@
   thought. Not checked live: three-task and failure paths. Rollback to `v2.9` is clean.
 - **Codex login redone on the server, 2026-11-09:** device auth succeeded and `codex exec` answered.
   Not checked: classify through the app's API.
-- **QA PR #1 closed unmerged, 2026-12-02.** Its branch was deleted; code is not on `main` and
-  nothing deployed. Record: `https://github.com/smkamranqadri/tartib/pull/1`. Branch proof:
-  backend **444 passed, 10 deselected**, follow-up **117 passed**, Ruff/typecheck/build, UI **38/38**,
-  Docker build. Scratch server/image removed; primary worktree retained local changes.
+- **QA PR #1 closed unmerged, 2026-12-02**; its branch was deleted, code not merged or deployed:
+  `https://github.com/smkamranqadri/tartib/pull/1`. Branch proof: backend **444 passed, 10 deselected**,
+  follow-up **117 passed**, Ruff/typecheck/build, UI **38/38**, Docker build. Scratch removed.
 - **Last task: MCP `pick` and deferred task QA, plus save-confirmation fix, completed 2026-12-03**
   on isolated revision `f1b1688b47bab0eb8de51da7070931887077610d`; proof:
   `../intent/qa-phone-pick-tasks.md`. Backend **439 passed, 10 deselected**, Ruff, typecheck/build,
-  UI **27/27**, and `git diff --check` passed. The 390px task-page check passed with 0px overflow.
-  The missing task-field `Saved` cue was fixed with owner approval and a UI regression check.
-  No backend files changed; scratch worktrees, databases, and servers were removed. Phone-only
-  acceptance remains deferred until a phone is available.
+  UI **27/27**, and `git diff --check` passed; the 390px task-page check passed with 0px overflow.
+  Owner-approved `Saved` fix and regression check passed. Commit `2a5eb48` pushed to `origin/main`;
+  `docker compose build` passed, local `tartib-tartib:latest` only. No backend changes; scratch
+  removed. Phone acceptance remains deferred.
 - **Previous feature: slice 41, `today` and `pick` over MCP**, released in `v2.10`;
   plan `../intent/slice-41-desk-tools.md`. Backend **439 passed, 10 deselected**, Ruff clean;
-  review defects fixed and mutation-checked; a real MCP client read both tool replies on a
-  throwaway server. Docs and SPEC are complete; no slice 41 work remains in progress.
+  review defects fixed, real MCP replies checked, docs complete. No slice 41 work remains in progress.
 
 ## Open
 
